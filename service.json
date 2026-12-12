@@ -1,0 +1,21 @@
+{
+  "type": "web_service",
+  "name": "promptbrain",
+  "ownerId": "tea-db49eijl550s73b1fc50",
+  "repo": "https://github.com/shahbzshah/promptbrain",
+  "branch": "main",
+  "autoDeploy": "yes",
+  "serviceDetails": {
+    "runtime": "node",
+    "plan": "free",
+    "region": "frankfurt",
+    "envSpecificDetails": {
+      "buildCommand": "npm install",
+      "startCommand": "node server.js"
+    }
+  },
+  "envVars": [
+    { "key": "AI_BASE_URL", "value": "https://megahai.onrender.com/v1" },
+    { "key": "AI_MODEL", "value": "auto" }
+  ]
+}

@@ -5,13 +5,15 @@
 // environment (AI_API_KEY), the address only in AI_BASE_URL. Nothing
 // secret or identifying is in this code.
 //
-// It does exactly two jobs, with the instructions fixed here on the
+// It does exactly three jobs, with the instructions fixed here on the
 // server, so it cannot be borrowed as a general-purpose AI:
 //   POST /research  { existingCodes, categories, triedIdeas }
 //   POST /write     { idea, existingCodes, categories }
+//   POST /sample    { prompt }  -> sample picture for a brain-made code
 //   GET  /health
 
 import http from 'node:http';
+import fs from 'node:fs';
 
 const PORT = process.env.PORT || 10000;
 const AI_BASE_URL = (process.env.AI_BASE_URL || '').replace(/\/$/, '');
@@ -21,6 +23,12 @@ const AI_MODEL = process.env.AI_MODEL || 'auto';
 const FACE_CLAUSE =
   'Keep the face and look of any person in the photo exactly as in the original — ' +
   'natural skin texture and natural features, no beautifying, no smoothing, no reshaping.';
+
+// The base portrait every sample picture is edited from — the same one
+// the app's bundled samples use, so brain samples match the rest.
+const BASE_IMAGE_DATA_URL =
+  'data:image/jpeg;base64,' +
+  fs.readFileSync(new URL('./base.jpg', import.meta.url)).toString('base64');
 
 // --- rate limit: 30 requests per hour per IP ---
 const hits = new Map();
@@ -69,6 +77,54 @@ async function aiChat(system, user, temperature) {
         const content = data?.choices?.[0]?.message?.content || '';
         if (content.trim()) return content;
         lastError = 'brain answered with nothing';
+      } else {
+        lastError = `brain answered HTTP ${res.status}`;
+        if (res.status === 401 || res.status === 403) break;
+      }
+    } catch {
+      lastError = 'could not reach the brain';
+    }
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 3000));
+  }
+  throw new Error(lastError);
+}
+
+// Makes a sample picture for a brain-made code: the AI edits the base
+// portrait with the code's own prompt, the same way the app's bundled
+// samples were made. Returns base64 image data.
+async function aiImage(prompt) {
+  let lastError = 'brain unavailable';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(`${AI_BASE_URL}/images/generations`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${AI_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: AI_MODEL,
+          prompt,
+          image: BASE_IMAGE_DATA_URL,
+          size: '768x1152',
+          response_format: 'b64_json',
+        }),
+        signal: AbortSignal.timeout(280_000),
+      });
+      const text = await res.text();
+      if (res.ok) {
+        const data = JSON.parse(text);
+        const first = data?.data?.[0] || {};
+        if (first.b64_json) return first.b64_json;
+        if (first.url) {
+          const img = await fetch(first.url, {
+            signal: AbortSignal.timeout(60_000),
+          });
+          if (img.ok) {
+            return Buffer.from(await img.arrayBuffer()).toString('base64');
+          }
+        }
+        lastError = 'brain answered with no picture';
       } else {
         lastError = `brain answered HTTP ${res.status}`;
         if (res.status === 401 || res.status === 403) break;
@@ -178,7 +234,10 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  if (req.method !== 'POST' || !['/research', '/write'].includes(url.pathname)) {
+  if (
+    req.method !== 'POST' ||
+    !['/research', '/write', '/sample'].includes(url.pathname)
+  ) {
     return send(res, 404, { error: 'not found' });
   }
 
@@ -205,6 +264,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     const idea = String(body.idea || '').slice(0, 500).trim();
+    if (url.pathname === '/sample') {
+      const prompt = String(body.prompt || '').slice(0, 1200).trim();
+      if (!prompt.startsWith('Edit this photo:')) {
+        return send(res, 400, { error: 'prompt is not a photo edit' });
+      }
+      const image = await aiImage(prompt);
+      return send(res, 200, { image });
+    }
     if (!idea) return send(res, 400, { error: 'idea is empty' });
     const [system, user] = writeMessages(idea, existing, categories);
     const content = await aiChat(system, user, 0.7);
