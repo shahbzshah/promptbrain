@@ -50,6 +50,16 @@ function sanitizeList(value, maxItems) {
     .slice(0, maxItems);
 }
 
+// The AI's own words for a failure, when it gives them — "keys are
+// cooling down" tells the app (and us) far more than a bare HTTP code.
+function aiErrorMessage(text, status) {
+  try {
+    const msg = JSON.parse(text)?.error?.message;
+    if (msg) return String(msg).slice(0, 160);
+  } catch {}
+  return `brain answered HTTP ${status}`;
+}
+
 async function aiChat(system, user, temperature) {
   let lastError = 'brain unavailable';
   // One retry: the first attempt is often just waking the AI up.
@@ -78,7 +88,7 @@ async function aiChat(system, user, temperature) {
         if (content.trim()) return content;
         lastError = 'brain answered with nothing';
       } else {
-        lastError = `brain answered HTTP ${res.status}`;
+        lastError = aiErrorMessage(text, res.status);
         if (res.status === 401 || res.status === 403) break;
       }
     } catch {
@@ -126,7 +136,7 @@ async function aiImage(prompt) {
         }
         lastError = 'brain answered with no picture';
       } else {
-        lastError = `brain answered HTTP ${res.status}`;
+        lastError = aiErrorMessage(text, res.status);
         if (res.status === 401 || res.status === 403) break;
       }
     } catch {
