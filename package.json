@@ -1,0 +1,1 @@
+{"description":"Locked-down backend for the photo prompt app","engines":{"node":">=18"},"name":"promptbrain","private":true,"scripts":{"start":"node server.js"},"type":"module","version":"1.0.0"}
